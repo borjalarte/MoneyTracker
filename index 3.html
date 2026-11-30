@@ -95,7 +95,6 @@ input,select{width:100%;padding:11px 12px;border-radius:11px;border:1px solid va
 <div class="toast" id="toast"></div>
 <input type="file" id="file" accept=".json,.csv" hidden>
 
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
 const KEY='gastos-v1',PAL=['#3b4cca','#e0533d','#1f9d72','#e8a33d','#8b5cf6','#0ea5b7','#d6478a','#7c8aa0','#84a53a'];
 const $=s=>document.querySelector(s);
@@ -111,24 +110,27 @@ const first=v=>{try{return[...new Intl.Segmenter().segment(v)][0]?.segment||''}c
 function seed(){const g=[['Vivienda',600,'🏠'],['Alimentación',350,'🛒'],['Transporte',120,'🚗'],['Ocio',150,'🎬'],['Salud',60,'💊'],['Suscripciones',40,'📱']],i=[['Nómina',2000,'💼'],['Otros ingresos',100,'💰']];
  const mk=t=>([n,b,e],k)=>({id:uid(),name:n,type:t,budget:b,emoji:e,color:PAL[k%PAL.length]});
  return{cats:[...g.map(mk('gasto')),...i.map(mk('ingreso'))],tx:[],ov:{}}}
-/* ===== Supabase ===== */
+/* ===== Supabase (REST directo, sin librerías) ===== */
 const SUPABASE_URL='https://hkbfcsiderpybjtcecpf.supabase.co',SUPABASE_KEY='sb_publishable_AWTw6SC1XapXoZVcuotHCA_983VEBDV',TABLE='app_state',ROW_ID='main';
-const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const SB=SUPABASE_URL+'/rest/v1/'+TABLE,H={apikey:SUPABASE_KEY,'Content-Type':'application/json'};
 let READY=false,DIRTY=false,TIMER=null;
 let LEGACY=null;try{LEGACY=JSON.parse(localStorage.getItem(KEY))}catch(e){}
 let S=seed();
-async function push(){
+async function push(ka){
  if(!READY)return;DIRTY=false;
- const{error}=await sb.from(TABLE).upsert({id:ROW_ID,data:S,updated_at:new Date().toISOString()});
- if(error){DIRTY=true;toast('No se pudo guardar en Supabase')}
+ try{const r=await fetch(SB+'?on_conflict=id',{method:'POST',keepalive:!!ka,headers:{...H,Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({id:ROW_ID,data:S,updated_at:new Date().toISOString()})});
+  if(!r.ok)throw new Error(r.status)}catch(e){DIRTY=true;toast('No se pudo guardar en Supabase')}
 }
 const save=()=>{DIRTY=true;clearTimeout(TIMER);TIMER=setTimeout(push,400)};
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='hidden'&&DIRTY){clearTimeout(TIMER);push()}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState=='hidden'&&DIRTY){clearTimeout(TIMER);push(true)}});
 async function boot(){
- const{data,error}=await sb.from(TABLE).select('data').eq('id',ROW_ID).maybeSingle();
- if(error){toast('No se pudieron cargar los datos');render();return}
- if(data&&data.data&&Array.isArray(data.data.cats)){S=data.data;S.tx=S.tx||[];S.ov=S.ov||{};READY=true}
- else{S=(LEGACY&&Array.isArray(LEGACY.cats))?{cats:LEGACY.cats,tx:LEGACY.tx||[],ov:LEGACY.ov||{}}:seed();READY=true;await push()}
+ try{
+  const r=await fetch(SB+'?id=eq.'+ROW_ID+'&select=data',{headers:H});
+  if(!r.ok)throw new Error(r.status);
+  const rows=await r.json(),d=rows[0]&&rows[0].data;
+  if(d&&Array.isArray(d.cats)){S=d;S.tx=S.tx||[];S.ov=S.ov||{};READY=true}
+  else{S=(LEGACY&&Array.isArray(LEGACY.cats))?{cats:LEGACY.cats,tx:LEGACY.tx||[],ov:LEGACY.ov||{}}:seed();READY=true;await push()}
+ }catch(e){toast('Sin conexión con Supabase: los cambios no se guardarán')}
  render()
 }
 let M=mk(new Date()),V='home',T='gasto';
@@ -283,7 +285,7 @@ document.addEventListener('click',e=>{
 $('#file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>importText(f.name.toLowerCase(),r.result);r.readAsText(f);e.target.value=''};
 dlg.addEventListener('click',e=>{if(e.target==dlg)dlg.close()});
 document.querySelector('meta[name=theme-color]').content=document.documentElement.dataset.theme=='dark'?'#101217':'#f5f6f8';
-boot();
+render();boot();
 </script>
 </body>
 </html>
